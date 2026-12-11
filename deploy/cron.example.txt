@@ -1,0 +1,9 @@
+# Replace these paths with the EXACT virtualenv and application root shown by cPanel.
+# Add the commands using cPanel > Cron Jobs. Ensure the home directory is private.
+# Every minute: process invitations, reminders and export jobs; prevent overlapping workers.
+* * * * * /usr/bin/flock -n /home/CPANEL_USER/ampec-training/tmp/jobs.lock /home/CPANEL_USER/virtualenv/ampec-training/3.12/bin/python /home/CPANEL_USER/ampec-training/manage.py process_jobs --limit 30 >> /home/CPANEL_USER/ampec-training/tmp/jobs.log 2>&1
+# Daily: create due date reminders/refresher assignments.
+15 2 * * * /usr/bin/flock -n /home/CPANEL_USER/ampec-training/tmp/schedule.lock /home/CPANEL_USER/virtualenv/ampec-training/3.12/bin/python /home/CPANEL_USER/ampec-training/manage.py schedule_training >> /home/CPANEL_USER/ampec-training/tmp/jobs.log 2>&1
+# Weekly: remove expired database sessions.
+30 3 * * 0 /home/CPANEL_USER/virtualenv/ampec-training/3.12/bin/python /home/CPANEL_USER/ampec-training/manage.py clearsessions
+# Create tmp directory and protect log files; rotate logs and monitor failed jobs.

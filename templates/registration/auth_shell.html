@@ -1,0 +1,17 @@
+{% extends 'base.html' %}{% load static %}{% block guest %}
+<div class="auth-layout">
+  <section class="auth-visual" aria-label="Ampec engineering and learning">
+    <div class="auth-visual-top"><div class="auth-brand-plate"><img src="{% static 'img/ampec-logo.jpg' %}" width="145" height="50" alt="Ampec Technologies"></div><span class="auth-art-label"><span class="live-dot"></span> LEARNING / 03</span></div>
+    <div class="auth-editorial"><span class="auth-kicker">ENGINEERED FOR EXCELLENCE</span><h1>Precision in every<br>connection<span>.</span></h1><p>Develop the skills that build better products.</p></div>
+    <div class="model-stage login-model"><div class="scene-grid" aria-hidden="true"></div><canvas data-live-model width="800" height="600" aria-label="Interactive 3D precision connector assembly"></canvas><img class="model-fallback" src="{% static 'img/connector.svg' %}" alt="Industrial connector illustration"><div class="scene-tag scene-tag-top"><i></i><span>01 / COMPONENT</span><strong>Precision assembly</strong></div><div class="scene-tag scene-tag-bottom"><i></i><span>02 / QUALITY</span><strong>Verified standards</strong></div><span class="scene-hint"><span class="live-dot"></span> LIVE 3D · MOVE TO EXPLORE</span></div>
+    <div class="auth-visual-footer"><div><span>01</span> Engineering</div><div><span>02</span> Manufacturing</div><div><span>03</span> Quality</div></div>
+  </section>
+  <section class="auth-form-panel"><div class="auth-form-wrap">
+    <div class="auth-top"><span class="eyebrow"><span class="live-dot"></span> EMPLOYEE WORKSPACE</span><button class="icon-btn" type="button" data-theme-toggle aria-label="Toggle theme"><svg><use href="{% static 'img/icons.svg' %}#sun"/></svg></button></div>
+    <div class="auth-brand"><div class="auth-brand-plate"><img src="{% static 'img/ampec-logo.jpg' %}" width="145" height="50" alt="Ampec Technologies"></div><div><strong>Learning</strong><small>TRAINING &amp; COMPETENCY</small></div></div>
+    {% for message in messages %}<div class="toast {{ message.tags }}">{{ message }}</div>{% endfor %}
+    {% block auth_content %}{% endblock %}
+    <div class="auth-footer"><svg><use href="{% static 'img/icons.svg' %}#shield"/></svg><span>Secure access · Authorised personnel only</span></div>
+    <p class="auth-copyright">© {% now 'Y' %} Ampec Technologies Pty Ltd</p>
+  </div></section>
+</div>{% endblock %}

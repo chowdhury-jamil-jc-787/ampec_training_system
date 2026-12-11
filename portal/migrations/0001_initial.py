@@ -1,0 +1,298 @@
+from django.conf import settings
+from django.db import migrations, models
+from django.core.validators import MinValueValidator, MaxValueValidator
+from django.utils import timezone
+import portal.models
+
+class Migration(migrations.Migration):
+    initial = True
+    dependencies = [migrations.swappable_dependency(settings.AUTH_USER_MODEL)]
+    operations = [
+        migrations.CreateModel(
+            name='Department',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('name', models.CharField(max_length=120, unique=True)),
+                ('active', models.BooleanField(default=True)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='Employee',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('user', models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='employee')),
+                ('code', models.CharField(max_length=64, unique=True)),
+                ('name', models.CharField(max_length=200)),
+                ('email', models.EmailField(max_length=254, blank=True, null=True, unique=True)),
+                ('department', models.ForeignKey('portal.Department', null=True, blank=True, on_delete=models.PROTECT)),
+                ('designation', models.CharField(max_length=120, blank=True)),
+                ('joined', models.DateField(null=True, blank=True)),
+                ('active', models.BooleanField(default=True, db_index=True)),
+                ('legacy_status', models.CharField(max_length=40, blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+            options={
+                'indexes': [models.Index(fields=['active', 'id'], name='tms_ix_01'), models.Index(fields=['department', 'active', 'id'], name='tms_ix_02')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Course',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('code', models.CharField(max_length=80, unique=True)),
+                ('title', models.CharField(max_length=220)),
+                ('category', models.CharField(max_length=120, default='General')),
+                ('description', models.TextField(blank=True)),
+                ('archived', models.BooleanField(default=False)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+            options={
+                'indexes': [models.Index(fields=['archived', 'id'], name='tms_ix_03')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Revision',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('course', models.ForeignKey('portal.Course', on_delete=models.PROTECT, related_name='revisions')),
+                ('number', models.CharField(max_length=40)),
+                ('release_date', models.DateField(default=timezone.localdate)),
+                ('method', models.CharField(max_length=16, choices=[('self', 'Self-training'), ('ack', 'Read & acknowledge'), ('quiz', 'Quiz assessment'), ('both', 'Acknowledgement + quiz'), ('classroom', 'Classroom training'), ('external', 'External training')], default='ack')),
+                ('pass_mark', models.PositiveSmallIntegerField(default=80, validators=[MinValueValidator(1), MaxValueValidator(100)])),
+                ('max_attempts', models.PositiveSmallIntegerField(default=3, validators=[MinValueValidator(1), MaxValueValidator(20)])),
+                ('duration', models.PositiveSmallIntegerField(default=15, validators=[MinValueValidator(1), MaxValueValidator(1440)])),
+                ('refresher_days', models.PositiveIntegerField(default=0, validators=[MaxValueValidator(3650)])),
+                ('acknowledgement', models.TextField(default='I confirm that I have read and understood the assigned training material and will follow its applicable requirements.')),
+                ('status', models.CharField(max_length=12, choices=[('draft', 'Draft'), ('published', 'Published'), ('retired', 'Retired')], default='draft')),
+                ('published_at', models.DateTimeField(null=True, blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+            options={
+                'constraints': [models.UniqueConstraint(fields=['course', 'number'], name='unique_course_revision')],
+                'indexes': [models.Index(fields=['status', 'id'], name='tms_ix_04'), models.Index(fields=['course', 'status'], name='tms_ix_05')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Material',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('revision', models.ForeignKey('portal.Revision', on_delete=models.PROTECT, related_name='materials')),
+                ('title', models.CharField(max_length=220)),
+                ('file', models.FileField(upload_to=portal.models.private_path, max_length=300)),
+                ('original_name', models.CharField(max_length=255)),
+                ('size', models.PositiveBigIntegerField()),
+                ('sha256', models.CharField(max_length=64)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='Question',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('revision', models.ForeignKey('portal.Revision', on_delete=models.PROTECT, related_name='questions')),
+                ('prompt', models.TextField(max_length=4000)),
+                ('kind', models.CharField(max_length=10, choices=[('single', 'Single choice'), ('multi', 'Multiple choice'), ('boolean', 'True / False'), ('written', 'Written answer')], default='single')),
+                ('options', models.JSONField(default=list, blank=True)),
+                ('correct', models.JSONField(default=list, blank=True)),
+                ('points', models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(100)])),
+            ],
+            options={
+                'ordering': ['id'],
+            },
+        ),
+        migrations.CreateModel(
+            name='Assignment',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('employee', models.ForeignKey('portal.Employee', on_delete=models.PROTECT, related_name='assignments')),
+                ('revision', models.ForeignKey('portal.Revision', on_delete=models.PROTECT, related_name='assignments')),
+                ('assigned_by', models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='issued_assignments')),
+                ('cycle', models.PositiveIntegerField(default=1)),
+                ('due', models.DateField(null=True, blank=True)),
+                ('priority', models.CharField(max_length=12, choices=[('normal', 'Normal'), ('high', 'High')], default='normal')),
+                ('required_level', models.PositiveSmallIntegerField(default=3, validators=[MinValueValidator(2), MaxValueValidator(5)])),
+                ('instructions', models.TextField(blank=True)),
+                ('status', models.CharField(max_length=12, choices=[('assigned', 'Not started'), ('progress', 'In progress'), ('review', 'Awaiting review'), ('completed', 'Completed'), ('cancelled', 'Cancelled')], default='assigned')),
+                ('assigned_at', models.DateTimeField(auto_now_add=True)),
+                ('started_at', models.DateTimeField(null=True, blank=True)),
+                ('acknowledged_at', models.DateTimeField(null=True, blank=True)),
+                ('completed_at', models.DateTimeField(null=True, blank=True)),
+                ('next_due', models.DateField(null=True, blank=True)),
+            ],
+            options={
+                'constraints': [models.UniqueConstraint(fields=['employee', 'revision', 'cycle'], name='unique_assignment_cycle')],
+                'indexes': [models.Index(fields=['employee', 'status', 'id'], name='tms_ix_06'), models.Index(fields=['status', 'due', 'id'], name='tms_ix_07'), models.Index(fields=['revision', 'status', 'id'], name='tms_ix_08'), models.Index(fields=['status', 'next_due', 'id'], name='tms_ix_09')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Attempt',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('assignment', models.ForeignKey('portal.Assignment', on_delete=models.PROTECT, related_name='attempts')),
+                ('number', models.PositiveSmallIntegerField()),
+                ('answers', models.JSONField(default=dict)),
+                ('marks', models.JSONField(default=dict)),
+                ('score', models.PositiveSmallIntegerField(null=True, blank=True)),
+                ('status', models.CharField(max_length=10, choices=[('review', 'Awaiting review'), ('passed', 'Passed'), ('failed', 'Failed')])),
+                ('submitted_at', models.DateTimeField(auto_now_add=True)),
+                ('reviewed_by', models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)),
+                ('reviewed_at', models.DateTimeField(null=True, blank=True)),
+            ],
+            options={
+                'constraints': [models.UniqueConstraint(fields=['assignment', 'number'], name='unique_attempt_number')],
+                'indexes': [models.Index(fields=['status', 'id'], name='tms_ix_10')],
+            },
+        ),
+        migrations.CreateModel(
+            name='TrainingRecord',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('assignment', models.OneToOneField('portal.Assignment', on_delete=models.PROTECT, related_name='record')),
+                ('employee_name', models.CharField(max_length=200)),
+                ('employee_code', models.CharField(max_length=64)),
+                ('course_title', models.CharField(max_length=220)),
+                ('document_code', models.CharField(max_length=80)),
+                ('revision_number', models.CharField(max_length=40)),
+                ('method', models.CharField(max_length=16, choices=[('self', 'Self-training'), ('ack', 'Read & acknowledge'), ('quiz', 'Quiz assessment'), ('both', 'Acknowledgement + quiz'), ('classroom', 'Classroom training'), ('external', 'External training')])),
+                ('completed_at', models.DateTimeField()),
+                ('acknowledgement', models.TextField(blank=True)),
+                ('acknowledged_at', models.DateTimeField(null=True, blank=True)),
+                ('score', models.PositiveSmallIntegerField(null=True, blank=True)),
+                ('attempt_number', models.PositiveSmallIntegerField(null=True, blank=True)),
+                ('evidence_note', models.TextField(blank=True)),
+                ('verified_by', models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)),
+            ],
+            options={
+                'indexes': [models.Index(fields=['completed_at', 'id'], name='tms_ix_11'), models.Index(fields=['document_code', 'id'], name='tms_ix_12')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Evidence',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('assignment', models.ForeignKey('portal.Assignment', on_delete=models.PROTECT, related_name='evidence')),
+                ('title', models.CharField(max_length=220)),
+                ('file', models.FileField(upload_to=portal.models.private_path, max_length=300)),
+                ('original_name', models.CharField(max_length=255)),
+                ('sha256', models.CharField(max_length=64)),
+                ('uploaded_by', models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='Competency',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('employee', models.ForeignKey('portal.Employee', on_delete=models.PROTECT)),
+                ('course', models.ForeignKey('portal.Course', on_delete=models.PROTECT)),
+                ('required_level', models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(5)])),
+                ('achieved_level', models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(5)])),
+                ('note', models.TextField(blank=True)),
+                ('verified_by', models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)),
+                ('verified_at', models.DateTimeField(null=True, blank=True)),
+            ],
+            options={
+                'constraints': [models.UniqueConstraint(fields=['employee', 'course'], name='unique_employee_competency')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Certificate',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('employee', models.ForeignKey('portal.Employee', on_delete=models.PROTECT, related_name='certificates')),
+                ('title', models.CharField(max_length=220)),
+                ('registration', models.CharField(max_length=120, blank=True)),
+                ('issued', models.DateField(null=True, blank=True)),
+                ('expiry', models.DateField(null=True, blank=True, db_index=True)),
+                ('file', models.FileField(upload_to=portal.models.private_path, blank=True, max_length=300)),
+                ('original_name', models.CharField(max_length=255, blank=True)),
+                ('sha256', models.CharField(max_length=64, blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='LegacyRecord',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('employee', models.ForeignKey('portal.Employee', on_delete=models.PROTECT, related_name='legacy_records')),
+                ('course_title', models.CharField(max_length=220)),
+                ('completed_on', models.DateField()),
+                ('source_sheet', models.CharField(max_length=100)),
+                ('source_cell', models.CharField(max_length=32)),
+                ('source_digest', models.CharField(max_length=64)),
+            ],
+            options={
+                'constraints': [models.UniqueConstraint(fields=['source_digest', 'source_sheet', 'source_cell'], name='unique_legacy_source_cell')],
+                'indexes': [models.Index(fields=['employee', 'completed_on'], name='tms_ix_13')],
+            },
+        ),
+        migrations.CreateModel(
+            name='AuditLog',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('actor', models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)),
+                ('action', models.CharField(max_length=64, db_index=True)),
+                ('target', models.CharField(max_length=160)),
+                ('details', models.JSONField(default=dict, blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+            ],
+            options={
+                'indexes': [models.Index(fields=['created_at', 'id'], name='tms_ix_14')],
+            },
+        ),
+        migrations.CreateModel(
+            name='Outbox',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('kind', models.CharField(max_length=32, default='mail')),
+                ('dedupe_key', models.CharField(max_length=190, unique=True)),
+                ('recipient', models.EmailField(blank=True)),
+                ('subject', models.CharField(max_length=200, blank=True)),
+                ('body', models.TextField(blank=True)),
+                ('payload', models.JSONField(default=dict, blank=True)),
+                ('status', models.CharField(max_length=12, choices=[('queued', 'Queued'), ('running', 'Processing'), ('sent', 'Done'), ('failed', 'Failed')], default='queued')),
+                ('attempts', models.PositiveSmallIntegerField(default=0)),
+                ('available_at', models.DateTimeField(default=timezone.now)),
+                ('locked_until', models.DateTimeField(null=True, blank=True)),
+                ('claim_token', models.CharField(max_length=64, blank=True)),
+                ('last_error', models.CharField(max_length=240, blank=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('finished_at', models.DateTimeField(null=True, blank=True)),
+            ],
+            options={
+                'indexes': [models.Index(fields=['status', 'available_at', 'id'], name='tms_ix_15')],
+            },
+        ),
+        migrations.CreateModel(
+            name='ExportJob',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('owner', models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)),
+                ('filters', models.JSONField(default=dict)),
+                ('file', models.FileField(upload_to=portal.models.private_path, blank=True, max_length=300)),
+                ('status', models.CharField(max_length=12, choices=[('queued', 'Queued'), ('done', 'Ready'), ('failed', 'Failed')], default='queued')),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('completed_at', models.DateTimeField(null=True, blank=True)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='LoginBucket',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('key', models.CharField(max_length=64, unique=True)),
+                ('count', models.PositiveIntegerField(default=0)),
+                ('window_end', models.DateTimeField(db_index=True)),
+            ],
+        ),
+        migrations.CreateModel(
+            name='SiteSetting',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ('company', models.CharField(max_length=120, default='Ampec Technologies')),
+                ('portal_name', models.CharField(max_length=80, default='Ampec Learning')),
+                ('reminder_days', models.PositiveSmallIntegerField(default=3, validators=[MaxValueValidator(90)])),
+                ('reminders_enabled', models.BooleanField(default=True)),
+                ('auto_refresher', models.BooleanField(default=False)),
+            ],
+        ),
+    ]

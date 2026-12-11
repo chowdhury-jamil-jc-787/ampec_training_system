@@ -1,0 +1,62 @@
+[
+  {
+    "code": "POL-CODE",
+    "title": "Code of Conduct and Responsible Business Partner Policy",
+    "category": "Policies",
+    "revision": "1.0",
+    "release_date": "2023-07-26",
+    "suggested_method": "ack",
+    "filename": "code-of-conduct.docx",
+    "original_name": "5.1.1Po Code of Conduct and Responsible Business Partner Policy 1.0.docx",
+    "preview": "code-of-conduct.pdf",
+    "qa_notes": "Review the intended audience and acknowledgement or quiz requirement with QA before publication."
+  },
+  {
+    "code": "POL-CSP",
+    "title": "Customer Supplied Product Management and Return Policy",
+    "category": "Policies",
+    "revision": "1.0",
+    "release_date": "2023-08-03",
+    "suggested_method": "ack",
+    "filename": "csp-management.pdf",
+    "original_name": "5.1.1Po CSP Management and Return Policy 1.0 signed.pdf",
+    "preview": null,
+    "qa_notes": "The supplied policy footer lists 3 August 2023 as the release date; the signature is dated 1 February 2022. Confirm the training method and audience with QA."
+  },
+  {
+    "code": "POL-COUNTERFEIT",
+    "title": "Counterfeit Parts Policy",
+    "category": "Policies",
+    "revision": "1.0",
+    "release_date": "2023-08-03",
+    "suggested_method": "ack",
+    "filename": "counterfeit-parts.pdf",
+    "original_name": "5.1.1Po Counterfeit Parts Policy 1.0 signed.pdf",
+    "preview": null,
+    "qa_notes": "The supplied policy footer lists 3 August 2023 as the release date; the signature is dated 1 February 2022. Confirm the training method and audience with QA."
+  },
+  {
+    "code": "8.4P",
+    "title": "Chemical Purchasing Procedure",
+    "category": "Procedures",
+    "revision": "1.1",
+    "release_date": "2024-03-06",
+    "suggested_method": "ack",
+    "filename": "chemical-purchasing.docx",
+    "original_name": "8.4P Chemcial Purchasing Procedure 1.1.docx",
+    "preview": "chemical-purchasing.pdf",
+    "qa_notes": "Section 6 of the supplied procedure selects Read and Understood and Class Room Training. The draft acknowledgement is only one component; QA should create a separate classroom training course linked by document reference if both are required. Do not treat a quiz or acknowledgement as classroom attendance."
+  },
+  {
+    "code": "8.6P",
+    "title": "Release of Products and Services Procedure",
+    "category": "Procedures",
+    "revision": "1.0",
+    "release_date": "2023-12-21",
+    "suggested_method": "ack",
+    "filename": "release-of-products.docx",
+    "original_name": "8.6P Release of Products and Services Procedure 1.0.docx",
+    "preview": "release-of-products.pdf",
+    "qa_notes": "Section 6 of the supplied procedure selects Acknowledgement. Confirm the applicable competency levels and audience with QA."
+  }
+]

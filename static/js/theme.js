@@ -1,0 +1,1 @@
+(function(){document.documentElement.classList.remove("no-js");try{const pref=localStorage.getItem('ampec-theme');document.documentElement.dataset.theme=pref==='dark'||pref==='light'?pref:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch(_){}})();

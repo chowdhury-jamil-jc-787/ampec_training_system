@@ -1,0 +1,49 @@
+{% load static %}<!doctype html>
+<html lang="en" data-theme="light" class="no-js"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>{{ title|default:'Workspace' }} · Ampec Learning</title><link rel="icon" type="image/png" href="{% static 'img/ampec-mark.png' %}"><link rel="stylesheet" href="{% static 'css/app.css' %}"><link rel="stylesheet" href="{% static 'css/precision.css' %}"><script src="{% static 'js/theme.js' %}"></script><script defer src="{% static 'js/model.js' %}"></script><script defer src="{% static 'js/app.js' %}"></script></head>
+<body>
+<div class="route-loader" id="route-loader" hidden role="status" aria-live="polite" aria-atomic="true"><div class="route-loader-card"><div class="route-orbit" aria-hidden="true"><img src="{% static 'img/ampec-mark.png' %}" width="44" height="44" alt=""></div><strong data-route-label>Loading page…</strong><small>Retrieving your workspace</small></div></div>
+{% if user.is_authenticated %}
+<div class="app-shell" id="app-shell">
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+    <a class="brand" href="{% url 'dashboard' %}" aria-label="Ampec Learning home"><span class="brand-lockup"><img class="brand-full" src="{% static 'img/ampec-logo.jpg' %}" width="145" height="50" alt="Ampec Technologies"><img class="brand-mark" src="{% static 'img/ampec-mark.png' %}" width="50" height="50" alt="Ampec"></span><span class="brand-caption"><strong>Learning</strong><small>QUALITY &amp; COMPETENCY</small></span></a>
+    <div class="workspace-label"><span class="workspace-avatar"><svg><use href="{% static 'img/icons.svg' %}#building"/></svg></span><div><strong>{{ workspace_company|default:'Ampec Technologies' }}</strong><small>Internal learning portal</small></div><span class="online-dot" title="Workspace available"></span></div>
+    <nav class="nav-menu">
+      <div class="nav-group"><p>WORKSPACE</p>
+        <a class="nav-item {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}"><svg><use href="{% static 'img/icons.svg' %}#dashboard"/></svg><span>Overview</span></a>
+        <a class="nav-item {% if request.resolver_match.url_name == 'my_training' or request.resolver_match.url_name == 'learn' %}active{% endif %}" href="{% url 'my_training' %}"><svg><use href="{% static 'img/icons.svg' %}#book"/></svg><span>My training</span></a>
+      </div>
+      {% if is_manager or is_reviewer or can_records %}<div class="nav-group"><p>TRAINING MANAGEMENT</p>
+        {% if can_courses %}<a class="nav-item {% if request.resolver_match.url_name == 'library' or request.resolver_match.url_name == 'course_detail' or request.resolver_match.url_name == 'revision_detail' %}active{% endif %}" href="{% url 'library' %}"><svg><use href="{% static 'img/icons.svg' %}#library"/></svg><span>Training library</span></a>{% endif %}
+        {% if can_assign or is_reviewer or perms.portal.view_assignment %}<a class="nav-item {% if request.resolver_match.url_name == 'assignments' or request.resolver_match.url_name == 'assign_new' %}active{% endif %}" href="{% url 'assignments' %}"><svg><use href="{% static 'img/icons.svg' %}#clipboard"/></svg><span>Assignments</span></a>{% endif %}
+        {% if is_reviewer %}<a class="nav-item {% if request.resolver_match.url_name == 'assessment_queue' or request.resolver_match.url_name == 'chapter_review' %}active{% endif %}" href="{% url 'assessment_queue' %}"><svg><use href="{% static 'img/icons.svg' %}#check"/></svg><span>Assessment centre</span></a>{% endif %}
+        {% if can_records %}<a class="nav-item {% if request.resolver_match.url_name == 'records' %}active{% endif %}" href="{% url 'records' %}"><svg><use href="{% static 'img/icons.svg' %}#records"/></svg><span>Training records</span></a>{% endif %}
+        {% if can_records %}<a class="nav-item {% if request.resolver_match.url_name == 'training_matrix' %}active{% endif %}" href="{% url 'training_matrix' %}"><svg><use href="{% static 'img/icons.svg' %}#matrix"/></svg><span>Training matrix</span></a>{% endif %}
+        {% if can_competency %}<a class="nav-item {% if request.resolver_match.url_name == 'competencies' %}active{% endif %}" href="{% url 'competencies' %}"><svg><use href="{% static 'img/icons.svg' %}#matrix"/></svg><span>Competency matrix</span></a>{% endif %}
+      </div>{% endif %}
+      <div class="nav-group"><p>PEOPLE &amp; EVIDENCE</p>
+        {% if can_employees %}<a class="nav-item {% if request.resolver_match.url_name == 'employees' %}active{% endif %}" href="{% url 'employees' %}"><svg><use href="{% static 'img/icons.svg' %}#users"/></svg><span>Employees</span></a><a class="nav-item {% if request.resolver_match.url_name == 'departments' %}active{% endif %}" href="{% url 'departments' %}"><svg><use href="{% static 'img/icons.svg' %}#building"/></svg><span>Departments</span></a>{% endif %}
+        <a class="nav-item {% if request.resolver_match.url_name == 'certificates' %}active{% endif %}" href="{% url 'certificates' %}"><svg><use href="{% static 'img/icons.svg' %}#award"/></svg><span>Certificates &amp; licences</span></a>
+        <a class="nav-item {% if request.resolver_match.url_name == 'legacy_records' %}active{% endif %}" href="{% url 'legacy_records' %}"><svg><use href="{% static 'img/icons.svg' %}#history"/></svg><span>Historical training</span></a>
+        {% if can_records %}<a class="nav-item {% if request.resolver_match.url_name == 'exports' %}active{% endif %}" href="{% url 'exports' %}"><svg><use href="{% static 'img/icons.svg' %}#chart"/></svg><span>Reports &amp; exports</span></a>{% endif %}
+      </div>
+      {% if can_queue or can_audit or can_settings or user.is_superuser %}<div class="nav-group"><p>ADMINISTRATION</p>
+        {% if can_queue %}<a class="nav-item {% if request.resolver_match.url_name == 'notifications' %}active{% endif %}" href="{% url 'notifications' %}"><svg><use href="{% static 'img/icons.svg' %}#mail"/></svg><span>Delivery centre</span></a>{% endif %}
+        {% if can_audit %}<a class="nav-item {% if request.resolver_match.url_name == 'audit_log' %}active{% endif %}" href="{% url 'audit_log' %}"><svg><use href="{% static 'img/icons.svg' %}#shield"/></svg><span>Audit log</span></a>{% endif %}
+        {% if user.is_superuser %}<a class="nav-item {% if request.resolver_match.url_name == 'roles' or request.resolver_match.url_name == 'role_edit' or request.resolver_match.url_name == 'role_new' %}active{% endif %}" href="{% url 'roles' %}"><svg><use href="{% static 'img/icons.svg' %}#key"/></svg><span>Roles &amp; permissions</span></a>{% endif %}
+        {% if can_settings %}<a class="nav-item {% if request.resolver_match.url_name == 'site_settings' %}active{% endif %}" href="{% url 'site_settings' %}"><svg><use href="{% static 'img/icons.svg' %}#settings"/></svg><span>Settings</span></a>{% endif %}
+      </div>{% endif %}
+    </nav>
+    <div class="sidebar-footer"><span class="shield-mark"><svg><use href="{% static 'img/icons.svg' %}#shield"/></svg></span><div><strong>Protected workspace</strong><small>Ampec quality systems</small></div></div>
+  </aside>
+  <button class="drawer-backdrop" id="drawer-backdrop" aria-label="Close navigation"></button>
+  <div class="main-shell">
+    <header class="topbar"><div class="topbar-left"><button class="icon-btn" id="nav-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="Toggle navigation"><svg><use href="{% static 'img/icons.svg' %}#menu"/></svg></button><span class="crumb-parent">Workspace</span><svg class="crumb-icon"><use href="{% static 'img/icons.svg' %}#chevron"/></svg><span class="crumb-current">{{ title|default:'Overview' }}</span></div><div class="topbar-right"><span class="environment"><span class="online-dot"></span> Learning workspace</span><button type="button" class="icon-btn" data-theme-toggle title="Toggle light or dark theme" aria-label="Toggle colour theme"><svg><use href="{% static 'img/icons.svg' %}#sun"/></svg></button><details class="profile-menu"><summary aria-label="Account menu"><span class="avatar">{% if has_avatar %}<img src="{% url 'avatar' %}" alt="" width="36" height="36">{% else %}{{ user.username|slice:':1'|upper }}{% endif %}</span><span class="profile-name"><strong>{{ profile_name|default:user.first_name|default:user.username }}</strong><small>{% if user.is_superuser %}Super administrator{% elif is_manager %}Training manager{% elif is_reviewer %}Trainer{% else %}Learner{% endif %}</small></span><svg><use href="{% static 'img/icons.svg' %}#down"/></svg></summary><div class="dropdown"><a href="{% url 'profile' %}">My profile</a><a href="{% url 'password_change' %}">Change password</a><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></details></div></header>
+    <main class="main-content" id="main-content" tabindex="-1">
+      {% if messages %}<div class="toast-stack" aria-live="polite">{% for message in messages %}<div class="toast {{ message.tags }}"><svg><use href="{% static 'img/icons.svg' %}#info"/></svg><span>{{ message }}</span><button type="button" data-dismiss aria-label="Dismiss notification">×</button></div>{% endfor %}</div>{% endif %}
+      {% block content %}{% endblock %}
+      <footer class="main-footer"><span>© {% now 'Y' %} Ampec Technologies · Learning &amp; Quality</span><span>Private corporate workspace</span></footer>
+    </main>
+  </div>
+</div>
+{% else %}{% block guest %}{% endblock %}{% endif %}
+</body></html>
