@@ -1,0 +1,177 @@
+name: TMS CI/CD
+
+on:
+  push:
+    branches: [main]
+
+  pull_request:
+    branches: [main]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tms-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Validate Django Project
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_test_password
+          MYSQL_ROOT_HOST: "%"
+          MYSQL_DATABASE: tms_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: "temporary-key-for-ci-testing-only-1234567890"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1,testserver"
+      SITE_URL: "http://localhost:8000"
+
+      DB_ENGINE: mysql
+      DB_NAME: tms_ci
+      DB_USER: root
+      DB_PASSWORD: ci_test_password
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+
+      TIME_ZONE: Australia/Sydney
+      EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      DEFAULT_FROM_EMAIL: training@example.com
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            default-libmysqlclient-dev
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+          if [ -f requirements-dev.txt ]; then
+            pip install -r requirements-dev.txt
+          fi
+
+          pip check
+
+      - name: Django system checks
+        run: python manage.py check
+
+      - name: Check missing migrations
+        run: |
+          python manage.py makemigrations \
+            --check --dry-run
+
+      - name: Test database migrations
+        run: python manage.py migrate --noinput
+
+      - name: Run automated tests
+        run: python manage.py test --noinput
+
+      - name: Test static files
+        run: python manage.py collectstatic --noinput
+
+  deploy:
+    name: Deploy TMS to Production
+    runs-on: ubuntu-latest
+
+    needs: check
+
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USERNAME: ${{ secrets.VPS_USERNAME }}
+      VPS_SSH_PORT: ${{ secrets.VPS_SSH_PORT }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$VPS_SSH_KEY" \
+            > ~/.ssh/tms_deploy
+
+          printf '%s\n' "$VPS_KNOWN_HOSTS" \
+            > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/tms_deploy
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Prepare release
+        run: |
+          mkdir -p "$RUNNER_TEMP/tms-release"
+
+          git archive HEAD | tar -xf - \
+            -C "$RUNNER_TEMP/tms-release"
+
+      - name: Upload project
+        run: |
+          rsync -az \
+            --exclude='/.env' \
+            --exclude='/.env.*' \
+            --exclude='/.venv/' \
+            --exclude='/private_media/' \
+            --exclude='/media/' \
+            --exclude='/tmp/' \
+            --exclude='/logs/' \
+            --exclude='/staticfiles/' \
+            --exclude='/public/static/' \
+            --exclude='/.htaccess' \
+            -e "ssh -i ~/.ssh/tms_deploy \
+              -p $VPS_SSH_PORT \
+              -o StrictHostKeyChecking=yes" \
+            "$RUNNER_TEMP/tms-release/" \
+            "$VPS_USERNAME@$VPS_HOST:/home/ampecportal/apps/tms/"
+
+      - name: Run deployment
+        run: |
+          ssh -i ~/.ssh/tms_deploy \
+            -p "$VPS_SSH_PORT" \
+            -o StrictHostKeyChecking=yes \
+            "$VPS_USERNAME@$VPS_HOST" \
+            "bash /home/ampecportal/apps/tms/.github/scripts/deploy.sh"
+
+      - name: Production health check
+        run: |
+          curl --fail --location \
+            --retry 5 \
+            --retry-delay 5 \
+            --max-time 30 \
+            https://tms.ampecportal.com/
