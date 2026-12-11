@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
           cache: pip
 
       - name: Install system dependencies
@@ -172,9 +172,6 @@ jobs:
             chmod 644 "$TEMP_HTACCESS"
             mv -f "$TEMP_HTACCESS" .htaccess
           fi
-          if [ -f .env ]; then
-            chmod 600 .env
-          fi
           # Test with a harmless non-secret file before uploading source code.
           printf '%s\n' 'TMS private-file access probe' > tms-private-probe-${{ github.run_id }}.txt
           REMOTE
@@ -243,25 +240,34 @@ jobs:
             exit 1
           fi
 
+          # The VPS diagnostic confirmed /bin/python3.11 (Python 3.11.13).
+          # Do not change the system Python or the global Passenger interpreter.
+          BASE_PYTHON=/bin/python3.11
+          if [ ! -x "$BASE_PYTHON" ]; then
+            BASE_PYTHON=$(command -v python3.11 || true)
+          fi
+          if [ -z "$BASE_PYTHON" ] || ! "$BASE_PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 11))'; then
+            echo "ERROR: The confirmed Python 3.11 interpreter is no longer accessible."
+            exit 1
+          fi
+          "$BASE_PYTHON" --version
+
           if [ ! -x "$PYTHON" ]; then
-            BASE_PYTHON=""
-            for candidate in python3.12 /usr/bin/python3.12 /usr/local/bin/python3.12 /opt/alt/python312/bin/python3.12 /opt/alt/python312/bin/python3 python3; do
-              if command -v "$candidate" >/dev/null 2>&1 && \
-                 "$candidate" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
-                BASE_PYTHON=$(command -v "$candidate")
-                break
-              fi
-            done
-            if [ -z "$BASE_PYTHON" ]; then
-              echo "ERROR: Python 3.12 is not installed or accessible. Ask the VPS administrator to enable it."
+            echo "Creating Python 3.11 virtual environment inside $APP_DIR..."
+            if ! "$BASE_PYTHON" -m venv "$VENV"; then
+              echo "ERROR: Python 3.11 venv creation failed. Check the server's python3.11 and ensurepip support."
               exit 1
             fi
-            echo "Creating standard Python virtual environment..."
-            "$BASE_PYTHON" -m venv "$VENV"
           fi
 
-          "$PYTHON" -c 'import sys; assert sys.version_info[:2] == (3, 12), "Expected Python 3.12"'
+          if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 11))'; then
+            echo "ERROR: Existing $VENV uses a different Python version. Rename that virtual environment before retrying."
+            exit 1
+          fi
           "$PYTHON" --version
+          if ! "$PYTHON" -m pip --version; then
+            "$PYTHON" -m ensurepip --upgrade
+          fi
 
           # Verify cPanel API access without displaying other apps or their envvars.
           "$UAPI" --output=json PassengerApps list_applications | "$PYTHON" -c '
@@ -283,6 +289,7 @@ jobs:
           PYTHON="$APP_DIR/.venv/bin/python"
           PUBLIC_STATIC="$APP_DIR/public/static"
           cd "$APP_DIR"
+          "$PYTHON" -c 'import sys; assert sys.version_info[:2] == (3, 11)'
 
           test -s .env || { echo "ERROR: Missing .env"; exit 1; }
           test -f manage.py || { echo "ERROR: Missing manage.py"; exit 1; }
@@ -302,6 +309,8 @@ jobs:
           # Keep the original WSGI entry point and generate a cPanel launcher
           # that switches to the virtualenv, as in cPanel's WSGI guide.
           # Always copy from the freshly uploaded repository entry point.
+          # Passenger can launch with the system Python 3.9; the launcher re-execs
+          # the same Passenger loader using this app's Python 3.11 virtualenv.
           cp passenger_wsgi.py _tms_project_wsgi.py
           cat > passenger_wsgi.py.new <<'PY'
           import os
@@ -314,6 +323,8 @@ jobs:
 
           os.chdir(APP_DIR)
           sys.path.insert(0, APP_DIR)
+          if sys.version_info[:2] != (3, 11):
+              raise RuntimeError("TMS requires Python 3.11")
           from _tms_project_wsgi import application
           PY
           mv passenger_wsgi.py.new passenger_wsgi.py
@@ -388,7 +399,7 @@ jobs:
                   sys.exit('ERROR: Conflicting Passenger application registration; inspect Application Manager before proceeding')
 
           if existing is None:
-              call('register_application', 'name=' + app_name, 'path=/' + os.path.relpath(app_dir, os.path.expanduser('~')),
+              call('register_application', 'name=' + app_name, 'path=' + app_dir,
                    'domain=' + domain, 'base_uri=/', 'deployment_mode=production', 'enabled=1')
               print('Passenger application registered.')
           else:
@@ -444,4 +455,5 @@ jobs:
           echo "## TMS deployment completed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Website: https://$APP_DOMAIN" >> "$GITHUB_STEP_SUMMARY"
           echo "- Application directory: $APP_DIR" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Python: 3.11" >> "$GITHUB_STEP_SUMMARY"
           echo "- Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
