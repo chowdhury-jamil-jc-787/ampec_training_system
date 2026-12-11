@@ -16,10 +16,20 @@ concurrency:
   group: tms-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
+
+  # ==========================================
+  # JOB 1: VALIDATE DJANGO PROJECT
+  # ==========================================
+
   check:
     name: Validate Django Project
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     services:
       mysql:
@@ -54,6 +64,7 @@ jobs:
       DEFAULT_FROM_EMAIL: training@example.com
 
     steps:
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -99,9 +110,14 @@ jobs:
       - name: Test static files
         run: python manage.py collectstatic --noinput
 
+  # ==========================================
+  # JOB 2: AUTOMATIC PRODUCTION DEPLOYMENT
+  # ==========================================
+
   deploy:
     name: Deploy TMS to Production
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     needs: check
 
@@ -116,12 +132,28 @@ jobs:
       VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
       VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
 
+      APP_DIR: /home/ampecportal/apps/tms
+      APP_DOMAIN: tms.ampecportal.com
+
     steps:
+
+      # ======================================
+      # 1. CHECKOUT
+      # ======================================
+
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # ======================================
+      # 2. CONFIGURE SSH
+      # ======================================
 
       - name: Configure SSH
         run: |
+          set -euo pipefail
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
@@ -134,6 +166,188 @@ jobs:
           chmod 600 ~/.ssh/tms_deploy
           chmod 600 ~/.ssh/known_hosts
 
+          cat > ~/.ssh/config <<EOF
+          Host tms-server
+            HostName $VPS_HOST
+            User $VPS_USERNAME
+            Port $VPS_SSH_PORT
+            IdentityFile ~/.ssh/tms_deploy
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            ConnectTimeout 30
+          EOF
+
+          chmod 600 ~/.ssh/config
+
+      - name: Test SSH connection
+        run: |
+          ssh tms-server "whoami"
+
+      # ======================================
+      # 3. CREATE CPANEL PYTHON APPLICATION
+      # ======================================
+
+      - name: Setup cPanel Python Application
+        run: |
+          ssh tms-server 'bash -se' <<'REMOTE'
+
+          set -Eeuo pipefail
+
+          APP_ROOT="apps/tms"
+          APP_DIR="$HOME/$APP_ROOT"
+          DOMAIN="tms.ampecportal.com"
+          PYTHON_VERSION="3.12"
+
+          VENV="$HOME/virtualenv/$APP_ROOT/$PYTHON_VERSION"
+          PYTHON="$VENV/bin/python"
+
+          echo "Creating application directories..."
+
+          mkdir -p "$APP_DIR"
+          mkdir -p "$APP_DIR/tmp"
+          mkdir -p "$APP_DIR/logs"
+          mkdir -p "$APP_DIR/private_media"
+
+          mkdir -p "$HOME/$DOMAIN/static"
+
+          echo "Checking CloudLinux Python Selector..."
+
+          if [ -x /bin/cagefs_enter.proxied ]; then
+
+            SELECTOR=(
+              /bin/cagefs_enter.proxied
+              /usr/sbin/cloudlinux-selector
+            )
+
+          elif command -v cloudlinux-selector >/dev/null 2>&1; then
+
+            SELECTOR=("$(command -v cloudlinux-selector)")
+
+          else
+
+            echo "ERROR: CloudLinux Python Selector unavailable."
+            echo "Python Selector must be enabled on this server."
+            exit 1
+
+          fi
+
+          echo "Checking registered Python applications..."
+
+          SELECTOR_CONFIG=$(
+            "${SELECTOR[@]}" get \
+              --json \
+              --interpreter python \
+              --user "$(id -un)"
+          )
+
+          APP_STATUS=$(
+            printf '%s' "$SELECTOR_CONFIG" | \
+            python3 -c '
+          import json
+          import os
+          import sys
+
+          data = json.load(sys.stdin)
+
+          if data.get("result") != "success":
+              sys.exit("ERROR: Cannot read Python Selector configuration")
+
+          versions = data.get("available_versions")
+
+          if not isinstance(versions, dict):
+              sys.exit("ERROR: Unexpected Python Selector response")
+
+          home = os.path.expanduser("~")
+          target = os.path.join(home, "apps/tms")
+
+          for version, info in versions.items():
+              for user in info.get("users", {}).values():
+                  for root, app in user.get("applications", {}).items():
+                      root = os.path.normpath(os.path.join(home, root))
+                      if root != target:
+                          continue
+
+                      if version != "3.12" and not version.startswith("3.12."):
+                          sys.exit("ERROR: Existing TMS app uses a different Python version")
+
+                      if app.get("domain") != "tms.ampecportal.com":
+                          sys.exit("ERROR: Existing TMS app uses a different domain")
+
+                      if app.get("app_uri", "").strip("/"):
+                          sys.exit("ERROR: Existing TMS app uses a different URL path")
+
+                      if app.get("startup_file") != "passenger_wsgi.py":
+                          sys.exit("ERROR: Existing TMS startup file is incorrect")
+
+                      if app.get("entry_point") != "application":
+                          sys.exit("ERROR: Existing TMS entry point is incorrect")
+
+                      print("registered")
+                      sys.exit(0)
+
+          print("missing")
+          '
+          )
+
+          if [ "$APP_STATUS" = "missing" ]; then
+
+            echo "Creating cPanel Python application..."
+
+            CREATE_RESULT=$(
+              "${SELECTOR[@]}" create \
+                --json \
+                --interpreter python \
+                --app-root "$APP_ROOT" \
+                --domain "$DOMAIN" \
+                --app-uri / \
+                --version "$PYTHON_VERSION" \
+                --startup-file passenger_wsgi.py \
+                --entry-point application \
+                --passenger-log-file "$APP_DIR/logs/passenger.log"
+            )
+
+            printf '%s' "$CREATE_RESULT" | python3 -c '
+          import json
+          import sys
+
+          result = json.load(sys.stdin)
+
+          if result.get("result") != "success":
+              sys.exit("ERROR: Python app creation failed: " + str(result.get("message", result.get("result"))))
+
+          print("Python application registered successfully.")
+          '
+
+          else
+
+            echo "Python application already registered."
+            echo "Skipping application creation."
+
+          fi
+
+          echo "Checking virtual environment..."
+
+          if [ ! -x "$PYTHON" ]; then
+            echo "ERROR: Python virtual environment not found."
+            echo "Expected: $PYTHON"
+            exit 1
+          fi
+
+          "$PYTHON" --version
+
+          "$PYTHON" -c \
+            'import sys; assert sys.version_info[:2] == (3, 12)'
+
+          echo "Python application setup completed."
+
+          REMOTE
+
+      # ======================================
+      # 4. PREPARE RELEASE
+      # ======================================
+
       - name: Prepare release
         run: |
           mkdir -p "$RUNNER_TEMP/tms-release"
@@ -141,22 +355,18 @@ jobs:
           git archive HEAD | tar -xf - \
             -C "$RUNNER_TEMP/tms-release"
 
-      # Create the missing directory before uploading
-      - name: Create deployment directory
-        run: |
-          ssh -i ~/.ssh/tms_deploy \
-            -p "$VPS_SSH_PORT" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$VPS_USERNAME@$VPS_HOST" \
-            'mkdir -p "$HOME/apps/tms"'
+      # ======================================
+      # 5. UPLOAD PROJECT
+      # ======================================
 
-      - name: Upload project
+      - name: Upload project to cPanel
         run: |
           rsync -az \
             --exclude='/.env' \
             --exclude='/.env.*' \
+            --exclude='/.github/' \
             --exclude='/.venv/' \
+            --exclude='/venv/' \
             --exclude='/private_media/' \
             --exclude='/media/' \
             --exclude='/tmp/' \
@@ -164,26 +374,210 @@ jobs:
             --exclude='/staticfiles/' \
             --exclude='/public/static/' \
             --exclude='/.htaccess' \
-            -e "ssh -i ~/.ssh/tms_deploy \
-              -p $VPS_SSH_PORT \
-              -o BatchMode=yes \
-              -o StrictHostKeyChecking=yes" \
+            --exclude='*.sqlite3' \
+            --exclude='*.pyc' \
+            --exclude='__pycache__/' \
+            -e ssh \
             "$RUNNER_TEMP/tms-release/" \
-            "$VPS_USERNAME@$VPS_HOST:/home/ampecportal/apps/tms/"
+            "tms-server:$APP_DIR/"
 
-      - name: Run deployment
-        run: |
-          ssh -i ~/.ssh/tms_deploy \
-            -p "$VPS_SSH_PORT" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$VPS_USERNAME@$VPS_HOST" \
-            "bash /home/ampecportal/apps/tms/.github/scripts/deploy.sh"
+      # ======================================
+      # 6. INSTALL AND DEPLOY DJANGO
+      # ======================================
 
-      - name: Production health check
+      - name: Install and Deploy Django
         run: |
-          curl --fail --location \
+          ssh tms-server 'bash -se' <<'REMOTE'
+
+          set -Eeuo pipefail
+
+          trap 'echo "Deployment failed at line $LINENO"' ERR
+
+          APP_DIR="$HOME/apps/tms"
+          PYTHON="$HOME/virtualenv/apps/tms/3.12/bin/python"
+          PUBLIC_STATIC="$HOME/tms.ampecportal.com/static"
+
+          cd "$APP_DIR"
+
+          echo "====================================="
+          echo "Checking project configuration"
+          echo "====================================="
+
+          if [ ! -s .env ]; then
+            echo "ERROR: Production .env file is missing or empty."
+            echo "Upload manually to $APP_DIR/.env"
+            exit 1
+          fi
+
+          if [ ! -x "$PYTHON" ]; then
+            echo "ERROR: Python virtual environment not found."
+            exit 1
+          fi
+
+          if [ ! -f manage.py ]; then
+            echo "ERROR: manage.py missing."
+            exit 1
+          fi
+
+          if [ ! -f requirements.txt ]; then
+            echo "ERROR: requirements.txt missing."
+            exit 1
+          fi
+
+          if [ ! -f passenger_wsgi.py ]; then
+            echo "ERROR: passenger_wsgi.py missing."
+            exit 1
+          fi
+
+          echo "====================================="
+          echo "Installing Python dependencies"
+          echo "====================================="
+
+          "$PYTHON" -m pip install -r requirements.txt
+
+          "$PYTHON" -m pip check
+
+          echo "====================================="
+          echo "Running Django system checks"
+          echo "====================================="
+
+          "$PYTHON" manage.py check
+
+          "$PYTHON" manage.py check \
+            --deploy \
+            --fail-level WARNING
+
+          echo "====================================="
+          echo "Checking database connection"
+          echo "====================================="
+
+          "$PYTHON" manage.py shell -c \
+            "from django.conf import settings; from django.db import connection; assert not settings.DEBUG, 'Production DEBUG must be disabled'; connection.ensure_connection(); print('Database connection successful')"
+
+          echo "====================================="
+          echo "Checking migrations"
+          echo "====================================="
+
+          "$PYTHON" manage.py makemigrations \
+            --check --dry-run
+
+          echo "====================================="
+          echo "Applying database migrations"
+          echo "====================================="
+
+          "$PYTHON" manage.py migrate --noinput
+
+          echo "====================================="
+          echo "Collecting static files"
+          echo "====================================="
+
+          "$PYTHON" manage.py collectstatic --noinput
+
+          STATIC_ROOT=$(
+            "$PYTHON" manage.py shell --verbosity 0 -c \
+              "from django.conf import settings; print(settings.STATIC_ROOT or '')"
+          )
+
+          if [ -z "$STATIC_ROOT" ] || [ ! -d "$STATIC_ROOT" ]; then
+            echo "ERROR: STATIC_ROOT is invalid."
+            exit 1
+          fi
+
+          mkdir -p "$PUBLIC_STATIC"
+
+          if [ "$(realpath "$STATIC_ROOT")" != "$(realpath "$PUBLIC_STATIC")" ]; then
+
+            echo "Publishing static files..."
+
+            rsync -a \
+              "$STATIC_ROOT/" \
+              "$PUBLIC_STATIC/"
+
+          fi
+
+          echo "====================================="
+          echo "Checking WSGI application"
+          echo "====================================="
+
+          "$PYTHON" -c \
+            "from passenger_wsgi import application; assert callable(application); print('WSGI application loaded successfully')"
+
+          echo "====================================="
+          echo "Restarting Passenger"
+          echo "====================================="
+
+          mkdir -p "$APP_DIR/tmp"
+          touch "$APP_DIR/tmp/restart.txt"
+
+          if [ -x /bin/cagefs_enter.proxied ]; then
+
+            SELECTOR=(
+              /bin/cagefs_enter.proxied
+              /usr/sbin/cloudlinux-selector
+            )
+
+          else
+
+            SELECTOR=("$(command -v cloudlinux-selector)")
+
+          fi
+
+          RESTART_RESULT=$(
+            "${SELECTOR[@]}" restart \
+              --json \
+              --interpreter python \
+              --user "$(id -un)" \
+              --app-root apps/tms
+          )
+
+          printf '%s' "$RESTART_RESULT" | python3 -c '
+          import json
+          import sys
+
+          result = json.load(sys.stdin)
+
+          if result.get("result") != "success":
+              sys.exit("ERROR: Passenger restart failed")
+
+          print("Passenger restarted successfully.")
+          '
+
+          echo "====================================="
+          echo "TMS Production Deployment Completed"
+          echo "====================================="
+
+          REMOTE
+
+      # ======================================
+      # 7. PRODUCTION HEALTH CHECK
+      # ======================================
+
+      - name: Production website health check
+        run: |
+          curl \
+            --fail \
+            --location \
+            --silent \
+            --show-error \
             --retry 5 \
+            --retry-all-errors \
             --retry-delay 5 \
             --max-time 30 \
-            https://tms.ampecportal.com/
+            --output /dev/null \
+            --write-out "HTTP Status: %{http_code}\n" \
+            "https://$APP_DOMAIN/"
+
+          echo "Production website is responding."
+
+      # ======================================
+      # 8. DEPLOYMENT SUMMARY
+      # ======================================
+
+      - name: Deployment completed
+        run: |
+          echo "## TMS Deployment Successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Branch: master" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Website: https://$APP_DOMAIN" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Status: Successfully deployed" >> "$GITHUB_STEP_SUMMARY"
