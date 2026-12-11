@@ -200,6 +200,7 @@ jobs:
             --exclude='/.env.*' \
             --exclude='/.github/' \
             --exclude='/.venv/' \
+            --exclude='/.build-deps/' \
             --exclude='/venv/' \
             --exclude='/private_media/' \
             --exclude='/media/' \
@@ -296,9 +297,114 @@ jobs:
           test -f requirements.txt || { echo "ERROR: Missing requirements.txt"; exit 1; }
           test -f passenger_wsgi.py || { echo "ERROR: Missing passenger_wsgi.py"; exit 1; }
 
+          # mysqlclient is a native extension. The installed Python runtime alone
+          # does not provide Python.h. Prefer the system's matching headers; if
+          # missing, obtain the exact installed RPM version without sudo or installing
+          # a system package. Keep downloads, extracted headers and build files local.
+          prepare_python_headers() {
+            local include_dir version package local_root rpm_file candidate url sig actual
+            include_dir=$("$PYTHON" -c 'import sysconfig; print(sysconfig.get_path("include"))')
+            if [ -r "$include_dir/Python.h" ]; then
+              echo "System Python development headers found: $include_dir"
+              return 0
+            fi
+
+            echo "System Python.h is missing; preparing matching local headers..."
+            for tool in rpm rpm2cpio cpio; do
+              if ! command -v "$tool" >/dev/null 2>&1; then
+                echo "ERROR: $tool is unavailable to this account."
+                return 1
+              fi
+            done
+            version=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' python3.11) || return 1
+            if [[ ! "$version" =~ ^3\.11\.[0-9]+-[A-Za-z0-9._+~^-]+\.[A-Za-z0-9_]+$ ]]; then
+              echo "ERROR: Cannot identify the installed Python 3.11 RPM version."
+              return 1
+            fi
+            package="python3.11-devel-$version"
+            local_root="$APP_DIR/.build-deps/$package"
+            rpm_file="$local_root/$package.rpm"
+            mkdir -p "$local_root/cache" "$local_root/state" "$local_root/logs" "$local_root/headers"
+
+            if [ ! -s "$rpm_file" ]; then
+              if ! command -v dnf >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+                echo "ERROR: dnf or curl is unavailable to this account."
+                return 1
+              fi
+              echo "Looking up the exact development RPM: $package"
+              # Query only; do not install or update any system RPMs. Disable plugins
+              # and redirect DNF's writable paths into the application directory.
+              candidate=$(dnf -q --noplugins \
+                --setopt="cachedir=$local_root/cache" \
+                --setopt="persistdir=$local_root/state" \
+                --setopt="logdir=$local_root/logs" \
+                repoquery --location "$package") || return 1
+              url=$(printf '%s\n' "$candidate" | awk '/^https:\/\// && !found {print; found=1}')
+              if [ -z "$url" ]; then
+                url=$(printf '%s\n' "$candidate" | awk '/^http:\/\// && !found {print; found=1}')
+              fi
+              if [ -z "$url" ]; then
+                echo "ERROR: The exact matching development RPM was not found in the enabled repositories."
+                return 1
+              fi
+              rm -f -- "$rpm_file.part"
+              curl --fail --location --silent --show-error \
+                --proto '=https,http' --proto-redir '=https,http' \
+                --retry 3 --connect-timeout 20 --max-time 180 \
+                --output "$rpm_file.part" "$url" || return 1
+              mv -f -- "$rpm_file.part" "$rpm_file"
+            fi
+
+            # Do not extract an unsigned, untrusted or mismatched RPM.
+            if ! sig=$(LC_ALL=C rpm -Kv "$rpm_file" 2>&1) || \
+               ! printf '%s\n' "$sig" | grep -Eiq 'signature[^:]*: OK'; then
+              echo "ERROR: Development RPM signature could not be verified against the server's trusted RPM keys."
+              rm -f -- "$rpm_file"
+              return 1
+            fi
+            actual=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file") || return 1
+            if [ "$actual" != "$package" ]; then
+              echo "ERROR: Development RPM does not exactly match the installed Python package."
+              rm -f -- "$rpm_file"
+              return 1
+            fi
+
+            if [ ! -r "$local_root/headers/usr/include/python3.11/Python.h" ]; then
+              # Extract header files only; no RPM installation or scriptlets.
+              rpm2cpio "$rpm_file" | (cd "$local_root/headers" && \
+                cpio -idm --quiet --no-absolute-filenames \
+                  './usr/include/python3.11/*' 'usr/include/python3.11/*') || return 1
+            fi
+            include_dir="$local_root/headers/usr/include/python3.11"
+            if [ ! -r "$include_dir/Python.h" ]; then
+              echo "ERROR: The matching RPM did not yield Python.h."
+              return 1
+            fi
+            # GCC will resolve Python.h, pyconfig.h and any nested include paths here.
+            export CPATH="$include_dir:$local_root/headers/usr/include${CPATH:+:$CPATH}"
+            echo "Verified matching Python development headers are ready."
+          }
+
+          mkdir -p "$APP_DIR/tmp" "$APP_DIR/.build-deps"
+          export TMPDIR="$APP_DIR/tmp"
+          export PIP_CACHE_DIR="$APP_DIR/.build-deps/pip-cache"
+          if ! prepare_python_headers; then
+            echo "ERROR: Could not prepare Python 3.11 development headers without administrator access."
+            echo "Ask the VPS administrator to run: sudo dnf install -y python3.11-devel"
+            echo "Then rerun the same GitHub Actions workflow. No project path or .env changes are required."
+            exit 1
+          fi
+
+          # Verify the compiler can actually read the headers before invoking pip.
+          if ! printf '#include <Python.h>\n' | gcc -E -x c -I"$("$PYTHON" -c 'import sysconfig; print(sysconfig.get_path("include"))')" - >/dev/null; then
+            echo "ERROR: GCC cannot preprocess the Python 3.11 headers."
+            exit 1
+          fi
+
           echo "Installing Python dependencies..."
           "$PYTHON" -m pip install -r requirements.txt
           "$PYTHON" -m pip check
+          "$PYTHON" -c "import MySQLdb; print('mysqlclient import successful')"
 
           echo "Validating production Django configuration..."
           "$PYTHON" manage.py check
