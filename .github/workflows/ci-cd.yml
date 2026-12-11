@@ -2,10 +2,10 @@ name: TMS CI/CD
 
 on:
   push:
-    branches: [main]
+    branches: [master]
 
   pull_request:
-    branches: [main]
+    branches: [master]
 
   workflow_dispatch:
 
@@ -106,7 +106,7 @@ jobs:
     needs: check
 
     if: >-
-      github.ref == 'refs/heads/main' &&
+      github.ref == 'refs/heads/master' &&
       github.event_name != 'pull_request'
 
     env:
