@@ -408,7 +408,22 @@ jobs:
 
           echo "Validating production Django configuration..."
           "$PYTHON" manage.py check
-          "$PYTHON" manage.py check --deploy --fail-level WARNING
+          # HSTS subdomains and preload are deliberately opt-in policies.
+          # Keep every other deployment warning/error fatal.
+          "$PYTHON" manage.py shell -c '
+          from django.conf import settings
+          from django.core.management import call_command
+
+          if settings.DEBUG:
+              raise RuntimeError("Production DEBUG must be disabled")
+
+          settings.SILENCED_SYSTEM_CHECKS = [
+              *settings.SILENCED_SYSTEM_CHECKS,
+              "security.W005",
+              "security.W021",
+          ]
+          call_command("check", deploy=True, fail_level="WARNING")
+          '
           "$PYTHON" manage.py shell -c "from django.conf import settings; from django.db import connection; assert not settings.DEBUG, 'Production DEBUG must be disabled'; connection.ensure_connection(); print('Database connection successful')"
           "$PYTHON" manage.py makemigrations --check --dry-run
 
