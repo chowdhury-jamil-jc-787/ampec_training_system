@@ -141,6 +141,16 @@ jobs:
           git archive HEAD | tar -xf - \
             -C "$RUNNER_TEMP/tms-release"
 
+      # Create the missing directory before uploading
+      - name: Create deployment directory
+        run: |
+          ssh -i ~/.ssh/tms_deploy \
+            -p "$VPS_SSH_PORT" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            "$VPS_USERNAME@$VPS_HOST" \
+            'mkdir -p "$HOME/apps/tms"'
+
       - name: Upload project
         run: |
           rsync -az \
@@ -156,6 +166,7 @@ jobs:
             --exclude='/.htaccess' \
             -e "ssh -i ~/.ssh/tms_deploy \
               -p $VPS_SSH_PORT \
+              -o BatchMode=yes \
               -o StrictHostKeyChecking=yes" \
             "$RUNNER_TEMP/tms-release/" \
             "$VPS_USERNAME@$VPS_HOST:/home/ampecportal/apps/tms/"
@@ -164,6 +175,7 @@ jobs:
         run: |
           ssh -i ~/.ssh/tms_deploy \
             -p "$VPS_SSH_PORT" \
+            -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             "$VPS_USERNAME@$VPS_HOST" \
             "bash /home/ampecportal/apps/tms/.github/scripts/deploy.sh"
