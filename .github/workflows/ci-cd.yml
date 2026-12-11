@@ -96,7 +96,7 @@ jobs:
       github.event_name != 'pull_request'
 
     env:
-      APP_DIR: /home/ampecportal/apps/tms
+      APP_DIR: /home/ampecportal/tms.ampecportal.com
       APP_DOMAIN: tms.ampecportal.com
 
     steps:
@@ -138,15 +138,97 @@ jobs:
           EOF
           chmod 600 ~/.ssh/config
 
-      - name: Prepare server and Python virtual environment
+      - name: Prepare and protect the existing TMS website directory
         run: |
-          ssh tms-server 'bash -se' <<'REMOTE'
+          ssh tms-server "bash -se -- '$APP_DIR' '$APP_DOMAIN'" <<'REMOTE'
           set -Eeuo pipefail
-          APP_DIR="$HOME/apps/tms"
+          APP_DIR="$1"
+          DOMAIN="$2"
+          if [ "$APP_DIR" != "$HOME/$DOMAIN" ]; then
+            echo "ERROR: Unexpected TMS deployment path: $APP_DIR"
+            exit 1
+          fi
+          echo "Using existing website directory: $APP_DIR"
+          mkdir -p "$APP_DIR" "$APP_DIR/tmp" "$APP_DIR/logs" "$APP_DIR/private_media" "$APP_DIR/public/static"
+          cd "$APP_DIR"
+
+          # The project root may also be the current Apache document root.
+          # Preserve cPanel's existing .htaccess and block direct access to private files.
+          if ! grep -Fq '# BEGIN TMS SOURCE PROTECTION' .htaccess 2>/dev/null; then
+            TEMP_HTACCESS=$(mktemp .htaccess.tms.XXXXXX)
+            cat > "$TEMP_HTACCESS" <<'APACHE'
+          # BEGIN TMS SOURCE PROTECTION
+          Options -Indexes
+          RewriteEngine On
+          RewriteRule (^|/)\.(?!well-known(?:/|$)) - [F,NC,L]
+          RewriteCond %{REQUEST_FILENAME} -f
+          RewriteRule !^(?:static/|public/static/|\.well-known/) - [F,NC,L]
+          # END TMS SOURCE PROTECTION
+          APACHE
+            if [ -f .htaccess ]; then
+              printf '\n' >> "$TEMP_HTACCESS"
+              cat .htaccess >> "$TEMP_HTACCESS"
+            fi
+            chmod 644 "$TEMP_HTACCESS"
+            mv -f "$TEMP_HTACCESS" .htaccess
+          fi
+          if [ -f .env ]; then
+            chmod 600 .env
+          fi
+          # Test with a harmless non-secret file before uploading source code.
+          printf '%s\n' 'TMS private-file access probe' > tms-private-probe-${{ github.run_id }}.txt
+          REMOTE
+
+      - name: Verify private files are not publicly served
+        run: |
+          set -euo pipefail
+          PROBE="tms-private-probe-${{ github.run_id }}.txt"
+          trap 'ssh tms-server "rm -f -- \"$APP_DIR/$PROBE\""' EXIT
+          for scheme in http https; do
+            code=$(curl --silent --show-error --location --max-time 30 \
+              --output /dev/null --write-out '%{http_code}' "$scheme://$APP_DOMAIN/$PROBE")
+            case "$code" in
+              403|404) echo "Private-file probe blocked over $scheme ($code)." ;;
+              *) echo "ERROR: Private-file protection not verified over $scheme (HTTP $code)."; exit 1 ;;
+            esac
+          done
+
+      - name: Upload project to production
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tms-release"
+          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/tms-release"
+          rsync -az --checksum \
+            --exclude='/.env' \
+            --exclude='/.env.*' \
+            --exclude='/.github/' \
+            --exclude='/.venv/' \
+            --exclude='/venv/' \
+            --exclude='/private_media/' \
+            --exclude='/media/' \
+            --exclude='/tmp/' \
+            --exclude='/logs/' \
+            --exclude='/staticfiles/' \
+            --exclude='/public/static/' \
+            --exclude='/.htaccess' \
+            --exclude='*.sqlite3' \
+            --exclude='*.db' \
+            --exclude='*.pyc' \
+            --exclude='__pycache__/' \
+            -e ssh \
+            "$RUNNER_TEMP/tms-release/" \
+            "tms-server:$APP_DIR/"
+
+      - name: Check production environment and create Python virtual environment
+        run: |
+          ssh tms-server "bash -se -- '$APP_DIR' '$APP_DOMAIN'" <<'REMOTE'
+          set -Eeuo pipefail
+          APP_DIR="$1"
+          DOMAIN="$2"
           VENV="$APP_DIR/.venv"
           PYTHON="$VENV/bin/python"
-          mkdir -p "$APP_DIR" "$APP_DIR/tmp" "$APP_DIR/logs" "$APP_DIR/private_media"
 
+          echo "Application directory: $APP_DIR"
           if [ ! -s "$APP_DIR/.env" ]; then
             echo "ERROR: Upload your production .env manually to $APP_DIR/.env"
             exit 1
@@ -191,40 +273,15 @@ jobs:
           '
           REMOTE
 
-      - name: Upload project to production
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/tms-release"
-          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/tms-release"
-          rsync -az --checksum \
-            --exclude='/.env' \
-            --exclude='/.env.*' \
-            --exclude='/.github/' \
-            --exclude='/.venv/' \
-            --exclude='/venv/' \
-            --exclude='/private_media/' \
-            --exclude='/media/' \
-            --exclude='/tmp/' \
-            --exclude='/logs/' \
-            --exclude='/staticfiles/' \
-            --exclude='/public/static/' \
-            --exclude='/.htaccess' \
-            --exclude='*.sqlite3' \
-            --exclude='*.pyc' \
-            --exclude='__pycache__/' \
-            -e ssh \
-            "$RUNNER_TEMP/tms-release/" \
-            "tms-server:$APP_DIR/"
-
       - name: Install dependencies and deploy Django
         run: |
-          ssh tms-server 'bash -se' <<'REMOTE'
+          ssh tms-server "bash -se -- '$APP_DIR' '$APP_DOMAIN'" <<'REMOTE'
           set -Eeuo pipefail
           trap 'echo "Deployment failed at line $LINENO" >&2' ERR
-          APP_DIR="$HOME/apps/tms"
-          DOMAIN="tms.ampecportal.com"
+          APP_DIR="$1"
+          DOMAIN="$2"
           PYTHON="$APP_DIR/.venv/bin/python"
-          PUBLIC_STATIC="$HOME/$DOMAIN/static"
+          PUBLIC_STATIC="$APP_DIR/public/static"
           cd "$APP_DIR"
 
           test -s .env || { echo "ERROR: Missing .env"; exit 1; }
@@ -255,6 +312,7 @@ jobs:
           if sys.executable != INTERP:
               os.execl(INTERP, INTERP, *sys.argv)
 
+          os.chdir(APP_DIR)
           sys.path.insert(0, APP_DIR)
           from _tms_project_wsgi import application
           PY
@@ -271,7 +329,6 @@ jobs:
             echo "ERROR: STATIC_ROOT is invalid."
             exit 1
           fi
-          test -d "$HOME/$DOMAIN" || { echo "ERROR: Expected domain document root is missing"; exit 1; }
           mkdir -p "$PUBLIC_STATIC"
           if [ "$(realpath "$STATIC_ROOT")" != "$(realpath "$PUBLIC_STATIC")" ]; then
             rsync -a "$STATIC_ROOT/" "$PUBLIC_STATIC/"
@@ -299,10 +356,16 @@ jobs:
                   sys.exit('ERROR: ' + method + ': ' + str(result.get('errors')))
               return result.get('data')
 
+          def normalize_path(path):
+              home = os.path.expanduser('~')
+              # cPanel may return either a home-relative path or an absolute path.
+              path = str(path or '')
+              if path == home or path.startswith(home + '/'):
+                  return os.path.normpath(path)
+              return os.path.normpath(os.path.join(home, path.lstrip('/')))
+
           def matches(app):
-              path = app.get('path', '')
-              full_path = os.path.abspath(os.path.join(os.path.expanduser('~'), path))
-              return (full_path == app_dir and app.get('domain') == domain
+              return (normalize_path(app.get('path')) == app_dir and app.get('domain') == domain
                       and not str(app.get('base_uri') or '/').strip('/'))
 
           apps = call('list_applications')
@@ -321,11 +384,11 @@ jobs:
                   existing = (name, app)
               elif (name == app_name or
                     (app.get('domain') == domain and not str(app.get('base_uri') or '/').strip('/')) or
-                    os.path.abspath(os.path.join(os.path.expanduser('~'), app.get('path', ''))) == app_dir):
+                    normalize_path(app.get('path')) == app_dir):
                   sys.exit('ERROR: Conflicting Passenger application registration; inspect Application Manager before proceeding')
 
           if existing is None:
-              call('register_application', 'name=' + app_name, 'path=/apps/tms',
+              call('register_application', 'name=' + app_name, 'path=/' + os.path.relpath(app_dir, os.path.expanduser('~')),
                    'domain=' + domain, 'base_uri=/', 'deployment_mode=production', 'enabled=1')
               print('Passenger application registered.')
           else:
@@ -344,6 +407,11 @@ jobs:
               sys.exit('ERROR: Could not verify enabled TMS Passenger registration')
           PY
 
+          if ! grep -Fq '# BEGIN TMS SOURCE PROTECTION' .htaccess 2>/dev/null; then
+            echo "ERROR: cPanel changed the root .htaccess and removed the private-file protection block."
+            exit 1
+          fi
+
           echo "Restarting Passenger..."
           mkdir -p tmp
           touch tmp/restart.txt
@@ -357,8 +425,23 @@ jobs:
             --write-out 'HTTP status: %{http_code}\n' \
             "https://$APP_DOMAIN/"
 
+      - name: Verify private paths after Passenger registration
+        run: |
+          set -euo pipefail
+          for scheme in http https; do
+            for path in .env manage.py requirements.txt .venv/pyvenv.cfg; do
+              code=$(curl --silent --show-error --location --max-time 30 \
+                --output /dev/null --write-out '%{http_code}' "$scheme://$APP_DOMAIN/$path")
+              case "$code" in
+                403|404) echo "Protected: $scheme /$path ($code)" ;;
+                *) echo "ERROR: Private path protection not verified: $scheme /$path ($code)"; exit 1 ;;
+              esac
+            done
+          done
+
       - name: Deployment summary
         run: |
           echo "## TMS deployment completed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Website: https://$APP_DOMAIN" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Application directory: $APP_DIR" >> "$GITHUB_STEP_SUMMARY"
           echo "- Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
